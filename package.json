@@ -10,8 +10,10 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "pretypecheck": "node scripts/build-schema.mjs && next typegen",
     "typecheck": "tsc --noEmit",
     "db:setup": "tsx scripts/db-setup.mts",
+    "pretest": "node scripts/build-schema.mjs",
     "test": "vitest run"
   },
   "dependencies": {
