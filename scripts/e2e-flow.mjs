@@ -5,8 +5,8 @@
  *     npm run dev            # en otra terminal
  *     node scripts/e2e-flow.mjs
  *
- * Ejercita los tres escenarios del taller y, sobre todo, verifica las dos invariantes
- * farmacéuticas contra la base de datos real — no contra mocks:
+ * Ejercita el flujo completo del dominio y verifica las dos invariantes farmacéuticas
+ * contra la base de datos real — no contra mocks:
  *
  *   1. un pedido con medicamento de control NO se emite sin fórmula médica;
  *   2. el stock se descuenta de forma atómica y no se puede sobrevender.

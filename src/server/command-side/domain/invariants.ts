@@ -13,7 +13,7 @@ import {
  * dependencias de infraestructura: no sabe de Postgres, de GraphQL ni de HTTP. Eso las
  * vuelve verificables con pruebas unitarias directas (`src/server/command-side/domain/*.test.ts`).
  *
- * Son dos, y las dos vienen del enunciado:
+ * Son dos invariantes centrales del dominio:
  *
  *   1. Un pedido que incluya medicamentos de venta bajo fórmula médica no puede
  *      transicionar a aceptado sin la prescripción de soporte.

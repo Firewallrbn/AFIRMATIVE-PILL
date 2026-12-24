@@ -27,6 +27,10 @@ export type CartItemRow = {
   requires_prescription: boolean;
 };
 
+export type CartItemWithCartRow = CartItemRow & {
+  cart_id: string;
+};
+
 export type PrescriptionRow = {
   id: string;
   doctor_name: string;
@@ -65,7 +69,6 @@ export const cartWriteRepository = {
 
   /**
    * Ítems del carrito con la ficha del medicamento resuelta en el mismo SELECT.
-   * Es un JOIN y no N consultas: el carrito es pequeño y acotado, no necesita DataLoader.
    */
   async findItems(cartId: string): Promise<CartItemRow[]> {
     const sql = db();
@@ -76,6 +79,23 @@ export const cartWriteRepository = {
       join public.medications m on m.id = ci.medication_id
       where ci.cart_id = ${Number(cartId)}
       order by ci.added_at asc
+    `;
+  },
+
+  /**
+   * Variante por lotes para `cartItemsByCartId`: agrupa `Cart.items`, `Cart.subtotal` y
+   * `Cart.requiresPrescription` en una sola consulta SQL por request.
+   */
+  async findItemsByCartIds(cartIds: readonly string[]): Promise<CartItemWithCartRow[]> {
+    if (cartIds.length === 0) return [];
+    const sql = db();
+    return sql<CartItemWithCartRow[]>`
+      select ci.cart_id::text, ci.medication_id::text, ci.quantity,
+             m.name, m.sku, m.dosage, m.presentation, m.price, m.stock, m.requires_prescription
+      from public.cart_items ci
+      join public.medications m on m.id = ci.medication_id
+      where ci.cart_id = any(${cartIds.map(Number)})
+      order by ci.cart_id asc, ci.added_at asc
     `;
   },
 

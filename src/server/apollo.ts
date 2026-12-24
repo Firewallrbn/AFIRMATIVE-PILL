@@ -1,4 +1,5 @@
 import { ApolloServer } from '@apollo/server';
+import type { GraphQLFormattedError } from 'graphql';
 import type { GraphQLContext } from './context';
 import { schema } from './schema';
 import { logger } from './shared/logger';
@@ -16,21 +17,65 @@ const globalForApollo = globalThis as unknown as {
   __afirmativePillApollo?: ApolloServer<GraphQLContext>;
 };
 
+const SAFE_CLIENT_ERROR_CODES = new Set([
+  'GRAPHQL_PARSE_FAILED',
+  'GRAPHQL_VALIDATION_FAILED',
+  'BAD_USER_INPUT',
+  'PERSISTED_QUERY_NOT_FOUND',
+  'PERSISTED_QUERY_NOT_SUPPORTED',
+  'OPERATION_RESOLUTION_FAILURE',
+]);
+
+export const PUBLIC_INTERNAL_ERROR_MESSAGE =
+  'No pudimos procesar la solicitud en este momento. Intenta de nuevo en unos instantes.';
+
+/**
+ * Enmascara errores internos en producción para no filtrar credenciales, nombres de
+ * tablas, `project_ref` ni trazas de PostgreSQL hacia el cliente.
+ */
+export function formatGraphQLError(
+  formattedError: GraphQLFormattedError,
+  error: unknown,
+  isProduction = process.env.NODE_ENV === 'production',
+): GraphQLFormattedError {
+  const code = formattedError.extensions?.code;
+  const isSafeClientError = typeof code === 'string' && SAFE_CLIENT_ERROR_CODES.has(code);
+
+  if (isProduction && !isSafeClientError) {
+    logger.error(
+      {
+        requestId: currentScope()?.requestId,
+        code: code ?? 'INTERNAL_SERVER_ERROR',
+        path: formattedError.path,
+        err: error,
+      },
+      '[graphql] error interno enmascarado en respuesta de producción',
+    );
+    return {
+      message: PUBLIC_INTERNAL_ERROR_MESSAGE,
+      locations: formattedError.locations,
+      path: formattedError.path,
+      extensions: { code: 'INTERNAL_SERVER_ERROR' },
+    };
+  }
+
+  return formattedError;
+}
+
 function createServer() {
   return new ApolloServer<GraphQLContext>({
     schema,
-    // El introspection queda habilitado a propósito: la sustentación del taller se apoya
-    // en Apollo Sandbox para recorrer el contrato en vivo.
+    // Introspección habilitada para explorar el contrato en vivo desde Apollo Sandbox.
     introspection: true,
     includeStacktraceInErrorResponses: process.env.NODE_ENV !== 'production',
+    formatError: (formattedError, error) => formatGraphQLError(formattedError, error),
     plugins: [
       {
         /**
          * Plugin de observabilidad del N+1.
          *
-         * Cierra cada operación informando cuántas consultas SQL costó. Es la evidencia
-         * que pide el entregable: la misma query anidada, con y sin DataLoader, se
-         * distingue de un vistazo en la consola del servidor.
+         * Cierra cada operación informando cuántas consultas SQL costó, haciendo visible
+         * cualquier regresión de batching en la consola del servidor.
          */
         async requestDidStart(requestContext) {
           const startedAt = Date.now();

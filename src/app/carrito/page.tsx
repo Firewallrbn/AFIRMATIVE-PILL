@@ -35,9 +35,7 @@ export default function CartPage() {
    * a tocar el botón, se reenvía la MISMA clave. El servidor reconoce el reintento y
    * devuelve la orden ya creada en lugar de dispensar dos veces el mismo medicamento.
    */
-  const idempotencyKey = useRef<string>(
-    typeof crypto !== 'undefined' ? crypto.randomUUID() : String(Date.now()),
-  );
+  const idempotencyKey = useRef<string | null>(null);
 
   const [removeMedication] = useMutation(REMOVE_MEDICATION_FROM_CART);
   const [attachPrescription, { loading: attaching }] = useMutation(ATTACH_PRESCRIPTION);
@@ -121,6 +119,12 @@ export default function CartPage() {
 
   async function handlePlaceOrder() {
     setErrors([]);
+    if (!idempotencyKey.current) {
+      idempotencyKey.current =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `order-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    }
     const result = await placeOrder({
       variables: { input: { cartId, idempotencyKey: idempotencyKey.current } },
     });

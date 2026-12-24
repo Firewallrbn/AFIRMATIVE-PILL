@@ -158,7 +158,7 @@ export const queryResolvers = {
 
   // --------------------------------------------------------------- entidades anidadas
   //
-  // Estos cuatro resolvers son el escenario N+1 del enunciado. Cada uno se ejecuta una
+  // Estos cuatro resolvers cubren el escenario clásico N+1: cada uno se ejecuta una
   // vez por medicamento del resultado; ninguno consulta la base directamente.
 
   Medication: {

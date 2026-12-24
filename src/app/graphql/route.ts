@@ -10,13 +10,12 @@ import { requestScope } from '@/server/shared/db';
  *  /graphql — EL ÚNICO ENDPOINT DE RED DE LA APLICACIÓN
  * ============================================================================
  *
- * Mandato Zero-REST del enunciado: no existe ninguna otra ruta de servidor en este
- * proyecto. Ni `/api/medicamentos`, ni `/api/login`, ni `/api/orden/123`. Catálogo,
- * carrito, compra y seguimiento en tiempo real entran y salen por acá.
+ * Arquitectura Zero-REST: no existe ninguna otra ruta de servidor en este proyecto. Ni
+ * `/api/medicamentos`, ni `/api/login`, ni `/api/orden/123`. Catálogo, carrito, compra y
+ * seguimiento en tiempo real entran y salen por acá.
  *
  * La ruta vive en `app/graphql/` y no en `app/api/graphql/` a propósito: en la pestaña
- * Network de la sustentación se lee literalmente `POST /graphql`, sin prefijos que
- * hagan dudar de si hay una API REST debajo.
+ * Network se lee literalmente `POST /graphql`, sin prefijos que sugieran una API REST.
  *
  * Dos protocolos, un solo endpoint:
  *   · POST con `accept: application/json`   -> queries y mutations (Apollo Server)

@@ -4,17 +4,16 @@ import { createLoaders, type Loaders } from '@/server/loaders';
  * Contexto de ejecución de GraphQL.
  *
  * Se construye UNA VEZ POR REQUEST. Su razón de ser es el ciclo de vida de los
- * DataLoaders: viven exactamente lo que vive la petición y mueren con ella. Ese es el
- * "caché por request" que pide el enunciado — agrupa dentro de una operación y nunca
- * entre operaciones, de modo que dos pacientes jamás comparten una vista del inventario.
+ * DataLoaders: viven exactamente lo que vive la petición y mueren con ella (caché por
+ * request). Así se agrupan lecturas dentro de una operación sin compartir jamás vista de
+ * inventario entre pacientes.
  */
 export type GraphQLContext = {
   requestId: string;
   loaders: Loaders;
   /**
-   * Paciente que ejecuta la operación. En un sistema real saldría de un JWT verificado;
-   * acá llega por cabecera para mantener la demo simple sin introducir un endpoint de
-   * login REST (que violaría el mandato Zero-REST).
+   * Paciente que ejecuta la operación. En un sistema con autenticación saldría de un JWT
+   * verificado; acá llega por cabecera para mantener la demo simple bajo Zero-REST.
    */
   patientId: string;
 };

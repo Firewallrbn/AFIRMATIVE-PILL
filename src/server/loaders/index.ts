@@ -15,6 +15,10 @@ import {
   orderReadRepository,
   type OrderProjectionRow,
 } from '@/server/query-side/read-repositories/order-read-repository';
+import {
+  cartWriteRepository,
+  type CartItemRow,
+} from '@/server/command-side/write-repositories/cart-write-repository';
 
 /**
  * ============================================================================
@@ -174,6 +178,16 @@ export function createLoaders() {
     orderHasPendingEvents: batchLoader<string, boolean>('orderHasPendingEvents', async (ids) => {
       const pending = await orderReadRepository.hasPendingEvents(ids);
       return ids.map((id) => pending.has(String(id)));
+    }),
+
+    /**
+     * Ítems del carrito por `cart_id`. Consolida `Cart.items`, `Cart.subtotal` y
+     * `Cart.requiresPrescription` en 1 sola consulta SQL por request en lugar de 3.
+     */
+    cartItemsByCartId: batchLoader<string, CartItemRow[]>('cartItemsByCartId', async (ids) => {
+      const rows = await cartWriteRepository.findItemsByCartIds(ids);
+      const byCart = groupBy(rows, (r) => String(r.cart_id));
+      return ids.map((id) => byCart.get(String(id)) ?? []);
     }),
   };
 }

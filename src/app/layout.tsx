@@ -17,9 +17,9 @@ export const metadata: Metadata = {
 /**
  * Raíz de la aplicación.
  *
- * `ApolloWrapper` envuelve absolutamente todo: es el árbol de contexto de Apollo que
- * pide el enunciado. `CartProvider` va por dentro porque necesita hooks de Apollo para
- * hablar con el servidor — el carrito no se guarda en el navegador, se consulta.
+ * `ApolloWrapper` envuelve toda la aplicación para compartir el `InMemoryCache` de
+ * Apollo. `CartProvider` va por dentro porque necesita hooks de Apollo para hablar con
+ * el servidor — el carrito no se guarda en el navegador, se consulta.
  */
 export default function RootLayout({ children }: LayoutProps<'/'>) {
   return (

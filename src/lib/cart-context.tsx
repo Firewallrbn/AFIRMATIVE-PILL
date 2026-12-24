@@ -6,7 +6,7 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useState,
+  useSyncExternalStore,
   type ReactNode,
 } from 'react';
 import { useMutation, useQuery } from '@apollo/client/react';
@@ -25,10 +25,39 @@ import type { Cart } from '@/lib/types';
 const STORAGE_KEY = 'afirmative-pill:cart-id';
 
 /**
- * En un sistema real saldría de un JWT. Acá es constante para no introducir un endpoint
- * de login REST, que rompería el mandato Zero-REST del enunciado.
+ * Identificador del paciente para el entorno demo. En un sistema con autenticación
+ * provendría de un JWT verificado en el contexto de GraphQL.
  */
 export const PATIENT_ID = 'paciente-demo';
+
+const storageListeners = new Set<() => void>();
+
+function subscribeCartStorage(onStoreChange: () => void) {
+  storageListeners.add(onStoreChange);
+  window.addEventListener('storage', onStoreChange);
+  return () => {
+    storageListeners.delete(onStoreChange);
+    window.removeEventListener('storage', onStoreChange);
+  };
+}
+
+function getClientCartId(): string | null {
+  return window.localStorage.getItem(STORAGE_KEY);
+}
+
+function getServerCartId(): string | null {
+  return null;
+}
+
+function writeStoredCartId(next: string | null) {
+  if (next === null) window.localStorage.removeItem(STORAGE_KEY);
+  else window.localStorage.setItem(STORAGE_KEY, next);
+  for (const listener of storageListeners) listener();
+}
+
+const subscribeHydration = () => () => {};
+const getClientHydrated = () => true;
+const getServerHydrated = () => false;
 
 type CartContextValue = {
   cartId: string | null;
@@ -45,51 +74,55 @@ type CartContextValue = {
 const CartContext = createContext<CartContextValue | null>(null);
 
 export function CartProvider({ children }: { children: ReactNode }) {
-  const [cartId, setCartId] = useState<string | null>(null);
-  const [hydrated, setHydrated] = useState(false);
-
-  useEffect(() => {
-    setCartId(window.localStorage.getItem(STORAGE_KEY));
-    setHydrated(true);
-  }, []);
+  const hydrated = useSyncExternalStore(
+    subscribeHydration,
+    getClientHydrated,
+    getServerHydrated,
+  );
+  const storedCartId = useSyncExternalStore(
+    subscribeCartStorage,
+    getClientCartId,
+    getServerCartId,
+  );
 
   const { data, loading, refetch } = useQuery<{ cart: Cart | null }>(CART, {
-    variables: { id: cartId },
-    skip: !cartId,
+    variables: { id: storedCartId },
+    skip: !storedCartId,
   });
 
   const [createCart] = useMutation(CREATE_CART);
 
-  // Un carrito ya facturado no sirve para seguir comprando: se descarta y el próximo
-  // "agregar" abre uno nuevo.
+  const isClosedCart = Boolean(data?.cart && data.cart.status !== 'OPEN');
+  const activeCartId = isClosedCart ? null : storedCartId;
+  const activeCart = isClosedCart ? null : (data?.cart ?? null);
+
+  // Un carrito ya facturado no sirve para seguir comprando: se limpia de localStorage
+  // para que el próximo "agregar" cree uno nuevo.
   useEffect(() => {
-    if (data?.cart && data.cart.status !== 'OPEN') {
-      window.localStorage.removeItem(STORAGE_KEY);
-      setCartId(null);
+    if (isClosedCart) {
+      writeStoredCartId(null);
     }
-  }, [data?.cart]);
+  }, [isClosedCart]);
 
   const ensureCart = useCallback(async () => {
-    if (cartId) return cartId;
+    if (activeCartId) return activeCartId;
     const result = await createCart({ variables: { patientId: PATIENT_ID } });
     const created = (result.data as { createCart?: { cart?: { id: string } } } | undefined)
       ?.createCart?.cart?.id;
     if (!created) throw new Error('No se pudo abrir el carrito.');
-    window.localStorage.setItem(STORAGE_KEY, created);
-    setCartId(created);
+    writeStoredCartId(created);
     return created;
-  }, [cartId, createCart]);
+  }, [activeCartId, createCart]);
 
   const resetCart = useCallback(() => {
-    window.localStorage.removeItem(STORAGE_KEY);
-    setCartId(null);
+    writeStoredCartId(null);
   }, []);
 
   const value = useMemo<CartContextValue>(
     () => ({
-      cartId,
-      cart: data?.cart ?? null,
-      itemCount: data?.cart?.items.reduce((total, item) => total + item.quantity, 0) ?? 0,
+      cartId: activeCartId,
+      cart: activeCart,
+      itemCount: activeCart?.items.reduce((total, item) => total + item.quantity, 0) ?? 0,
       loading: !hydrated || loading,
       ensureCart,
       resetCart,
@@ -97,7 +130,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
         void refetch();
       },
     }),
-    [cartId, data?.cart, hydrated, loading, ensureCart, resetCart, refetch],
+    [activeCartId, activeCart, hydrated, loading, ensureCart, resetCart, refetch],
   );
 
   return <CartContext.Provider value={value}>{children}</CartContext.Provider>;

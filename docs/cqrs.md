@@ -238,9 +238,10 @@ t=1290ms   order_projection escrita    → freshness: UP_TO_DATE
 t=1291ms   NOTIFY → SSE → cliente      → la UI se actualiza sola
 ```
 
-`PROJECTION_DELAY_MS` es un retardo artificial para que la ventana sea **visible** en la
-sustentación. En producción iría en 0, pero la ventana seguiría existiendo (la latencia
-real de la reconstrucción); el diseño no asume que sea cero.
+`PROJECTION_DELAY_MS` es un retardo configurable para hacer **visible** la ventana de
+consistencia eventual en demo. En producción de baja latencia iría en 0, pero la ventana
+seguiría existiendo (la latencia real de la reconstrucción); el diseño no asume que sea
+cero.
 
 ### Cómo lo comunica el contrato
 
@@ -261,7 +262,7 @@ sucesivas avanzaron.
 |---|---|
 | Esperar al projector antes de responder | Convierte la consistencia eventual en fuerte y tira a la basura el desacoplamiento. El paciente esperaría la proyección para ver su propia compra. |
 | Devolver `null` mientras no haya proyección | Técnicamente correcto, pésimo: "pedido no encontrado" justo después de comprar un medicamento. |
-| Polling desde el cliente | Funciona, pero desperdicia requests y el enunciado valora explícitamente las Subscriptions. Con SSE el servidor avisa cuando hay algo que avisar. |
+| Polling desde el cliente | Funciona, pero desperdicia requests y añade latencia innecesaria frente a Subscriptions. Con SSE el servidor avisa exactamente cuando hay cambios. |
 
 ### Qué NO es eventualmente consistente
 

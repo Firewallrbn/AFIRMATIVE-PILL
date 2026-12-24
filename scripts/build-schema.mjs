@@ -2,7 +2,7 @@
 /**
  * Ensambla el SDL modular en dos artefactos:
  *
- *   1. `schema.graphql` en la raíz  -> entregable del taller, se lee de corrido.
+ *   1. `schema.graphql` en la raíz  -> contrato completo legible de corrido.
  *   2. `src/server/schema/typeDefs.generated.ts` -> el SDL como string embebido.
  *
  * El (2) existe porque en Vercel la función serverless no tiene garantizado el acceso a
@@ -16,8 +16,7 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const schemaDir = join(root, 'src', 'server', 'schema');
 
-// El orden importa solo para la legibilidad del entregable: GraphQL no exige
-// declarar un tipo antes de usarlo.
+// El orden importa solo para legibilidad: GraphQL no exige declarar un tipo antes de usarlo.
 const modules = ['scalars', 'catalog', 'ordering', 'root'];
 
 const banner = `# ============================================================================
@@ -41,7 +40,7 @@ writeFileSync(join(root, 'schema.graphql'), `${banner}${sdl}\n`, 'utf8');
 mkdirSync(schemaDir, { recursive: true });
 writeFileSync(
   join(schemaDir, 'typeDefs.generated.ts'),
-  `/* eslint-disable */\n// ARCHIVO GENERADO por scripts/build-schema.mjs — no editar a mano.\n` +
+  `// ARCHIVO GENERADO por scripts/build-schema.mjs — no editar a mano.\n` +
     `export const typeDefs = ${JSON.stringify(sdl)};\n`,
   'utf8',
 );

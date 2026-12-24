@@ -10,9 +10,8 @@ import { gql } from '@apollo/client';
  *
  * Fíjate en el contraste entre `CatalogMedications` y `MedicationDetail`: la grilla pide
  * 7 campos por medicamento; la ficha pide la descripción, el laboratorio, el principio
- * activo y las alternativas. Es el mismo endpoint y el mismo tipo, pero el listado NUNCA
- * descarga la ficha clínica. Eso es exactamente lo que se va a mostrar en la pestaña
- * Network durante la sustentación: la respuesta trae lo pedido y nada más.
+ * activo y las alternativas. Es el mismo endpoint y el mismo dominio, pero el listado
+ * NUNCA descarga la ficha clínica: en Network la respuesta trae lo pedido y nada más.
  */
 
 // --------------------------------------------------------------------- fragmentos

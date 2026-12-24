@@ -10,8 +10,8 @@ import { GraphQLSSELink } from './sse-link';
  * ============================================================================
  *
  * Todo el tráfico de la aplicación sale de acá. No hay `fetch()` a ninguna otra ruta en
- * todo el frontend: ese es el mandato Zero-REST del enunciado, y este archivo es el
- * único lugar donde el cliente sabe que existe una red.
+ * todo el frontend: bajo la arquitectura Zero-REST, este archivo es el único lugar donde
+ * el cliente conoce el transporte de red.
  */
 
 /** Ruta relativa: mismo origen que la app, sin CORS y sin URL de backend que configurar. */

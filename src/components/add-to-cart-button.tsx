@@ -12,8 +12,7 @@ import { CommandErrors } from './ui';
  *
  * No hay actualización manual del caché y no hace falta: la mutación devuelve el `Cart`
  * con sus ítems y el `InMemoryCache` lo normaliza por `id`. El contador del header, que
- * observa el mismo objeto con `useQuery`, se entera solo. Esa es la actualización
- * inteligente de caché que pide la rúbrica — no un `refetch`.
+ * observa el mismo objeto con `useQuery`, se actualiza automáticamente sin `refetch`.
  */
 export function AddToCartButton({
   medicationId,

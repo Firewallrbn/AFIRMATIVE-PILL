@@ -1,43 +1,53 @@
-[![Estado: Completado](https://img.shields.io/badge/Estado-Completado-success.svg)](#)
 [![Patrón: CQRS](https://img.shields.io/badge/Patr%C3%B3n-CQRS-6f42c1.svg)](#cómo-se-aplicó-cqrs)
 [![API: GraphQL (Apollo)](https://img.shields.io/badge/API-GraphQL_%2B_Apollo-E10098.svg)](#schema-graphql)
-[![Framework: Next.js](https://img.shields.io/badge/Framework-Next.js_16-000000.svg)](#stack)
-[![Datos: Supabase](https://img.shields.io/badge/Datos-Supabase_PostgreSQL-3ECF8E.svg)](#modelo-de-datos)
+[![Framework: Next.js 16](https://img.shields.io/badge/Framework-Next.js_16-000000.svg)](#stack)
+[![Datos: Supabase PostgreSQL](https://img.shields.io/badge/Datos-Supabase_PostgreSQL-3ECF8E.svg)](#modelo-de-datos)
 [![Deploy: Vercel](https://img.shields.io/badge/Deploy-Vercel-000000.svg)](https://afirmative-pill.vercel.app)
 
 # Afirmative Pill
 
-E-commerce farmacéutico construido sobre **GraphQL + CQRS**, con Apollo Server, Next.js y
-Supabase (PostgreSQL). Taller de Arquitectura de Software. El enunciado completo está en
-[`docs/ENUNCIADO.md`](docs/ENUNCIADO.md).
+Plataforma de e-commerce farmacéutico diseñada con **GraphQL (Zero-REST)**, **CQRS con
+outbox transaccional**, **mitigación de N+1 con DataLoader** y **actualizaciones en tiempo
+real por SSE** sobre Next.js 16, Apollo Server 5 y Supabase (PostgreSQL).
 
-El problema que resuelve no es vender cosas por internet: es vender **medicamentos**. Eso
-impone dos reglas que el sistema no puede romper nunca: no se entrega un medicamento que
-exige fórmula médica sin haberla verificado, y no se vende inventario que no existe. Toda la
-arquitectura de este repositorio está ordenada alrededor de esas dos invariantes.
+A diferencia de un e-commerce genérico, dispensar **medicamentos** impone dos invariantes
+de negocio estrictas: **nunca se emite una orden que contenga fármacos controlados sin
+fórmula médica adjunta**, y **nunca se vende inventario inexistente bajo concurrencia**.
+Toda la arquitectura del repositorio está organizada alrededor de esas garantías.
 
-| | |
+| Recurso | Enlace |
 |---|---|
-| **Aplicación en vivo** | https://afirmative-pill.vercel.app |
-| **Endpoint GraphQL** | https://afirmative-pill.vercel.app/graphql |
-| **Video de sustentación** | https://youtu.be/IxdeM3JLDas |
+| **Demo en vivo** | https://afirmative-pill.vercel.app |
+| **Endpoint GraphQL (Apollo Sandbox)** | https://afirmative-pill.vercel.app/graphql |
 
-### Video de sustentación
+### Aspectos clave de ingeniería
 
-[![Video de sustentación de Afirmative Pill en YouTube](https://i.ytimg.com/vi/IxdeM3JLDas/hqdefault.jpg)](https://youtu.be/IxdeM3JLDas)
-
-Flujo completo (catálogo → selección → carrito → mutation de compra → orden proyectada),
-las llamadas a `/graphql` en DevTools ▸ Network y los logs de DataLoader agrupando las
-consultas a Supabase.
+- **CQRS real y verificable:** separación física de código (`query-side/` vs
+  `command-side/`), contratos GraphQL orientados a intención y tablas distintas para
+  lectura desnormalizada y escritura normalizada.
+- **Concurrencia y atomicidad en SQL:** reserva de inventario con `SELECT … FOR UPDATE`
+  en orden ascendente (prevención de deadlocks), descuento condicional atómico
+  (`WHERE stock >= cantidad`) e idempotencia por clave.
+- **N+1 eliminado y medido (42 → 4 consultas SQL):** 10 DataLoaders instanciados por
+  request con instrumentación en `AsyncLocalStorage` para auditar el costo SQL de cada
+  operación.
+- **Consistencia eventual explícita:** patrón Outbox + projector asíncrono con
+  `waitUntil`, contrato `ProjectionFreshness` (`SYNCING` / `UP_TO_DATE`) y notificaciones
+  push vía PostgreSQL `LISTEN/NOTIFY` → GraphQL Subscriptions sobre SSE.
+- **Arquitectura 100% GraphQL (Zero-REST):** toda la comunicación del cliente (queries,
+  mutations y subscriptions) pasa por un único endpoint `/graphql`, con RLS deny-all en
+  Supabase.
 
 ### Capturas
 
-**Inicio:** la portada presenta la farmacia y lleva al catálogo o al seguimiento de un pedido.
+**Inicio:** portada enfocada en acceso rápido al catálogo y al seguimiento de pedidos en
+tiempo real.
 
 ![Página de inicio de Afirmative Pill](docs/capturas/inicio.png)
 
-**Catálogo:** vista condensada (nombre, presentación, categoría y precio) con búsqueda,
-filtro por fórmula médica y facetas por categoría terapéutica con su conteo.
+**Catálogo:** vista condensada (nombre, presentación, categoría y precio) con búsqueda
+full-text en español, filtro por fórmula médica y facetas dinámicas por categoría
+terapéutica.
 
 ![Catálogo de medicamentos con filtros](docs/capturas/catalogo.png)
 
@@ -48,14 +58,15 @@ filtro por fórmula médica y facetas por categoría terapéutica con su conteo.
 - [Arquitectura](#arquitectura)
 - [Cómo se aplicó CQRS](#cómo-se-aplicó-cqrs)
 - [Cómo se mitigó el problema N+1](#cómo-se-mitigó-el-problema-n1)
-- [Zero-REST](#zero-rest)
-- [Consistencia eventual](#consistencia-eventual)
+- [Arquitectura Zero-REST](#arquitectura-zero-rest)
+- [Consistencia eventual y tiempo real](#consistencia-eventual-y-tiempo-real)
 - [Schema GraphQL](#schema-graphql)
 - [Modelo de datos](#modelo-de-datos)
 - [Puesta en marcha](#puesta-en-marcha)
-- [Verificación](#verificación)
-- [Decisiones de diseño](#decisiones-de-diseño)
+- [Verificación y pruebas](#verificación-y-pruebas)
+- [Decisiones de arquitectura](#decisiones-de-arquitectura)
 - [Estructura del repositorio](#estructura-del-repositorio)
+- [Evolución hacia producción](#evolución-hacia-producción)
 
 ---
 
@@ -63,29 +74,31 @@ filtro por fórmula médica y facetas por categoría terapéutica con su conteo.
 
 ![Diagrama de arquitectura: navegador, servidor GraphQL con lados de comando y consulta, y Supabase](docs/arquitectura.png)
 
-<sub>Fuente del diagrama en Mermaid: [`docs/arquitectura.mmd`](docs/arquitectura.mmd).</sub>
+<sub>Fuente editable en Mermaid: [`docs/arquitectura.mmd`](docs/arquitectura.mmd).</sub>
 
-**Lo que hay que leer en el diagrama**: las flechas de lectura y las de escritura nunca
-tocan la misma tabla. El único puente entre los dos lados es el outbox `domain_events`, y
-ese puente es asíncrono: de ahí sale toda la consistencia eventual del sistema.
+**Principio central:** los flujos de lectura y de escritura nunca comparten tablas. El
+único puente entre ambos lados es el outbox transaccional `domain_events`, procesado de
+forma asíncrona para actualizar las proyecciones de lectura y notificar a los clientes
+suscritos.
 
 ### Stack
 
 | Capa | Tecnología |
 |---|---|
 | Frontend | Next.js 16 (App Router), React 19, Apollo Client 4, Tailwind CSS v4 |
-| Transporte | GraphQL sobre HTTP (queries/mutations) y SSE (subscriptions), ambos en `/graphql` |
-| Backend | Apollo Server 5 montado como Route Handler vía `@as-integrations/next` |
-| Batching | DataLoader, 9 loaders por request |
-| Persistencia | Supabase PostgreSQL, driver `postgres` (postgres.js) sobre el pooler |
+| Transporte | GraphQL sobre HTTP (queries/mutations) y SSE (subscriptions) en `/graphql` |
+| Backend | Apollo Server 5 integrado como Route Handler vía `@as-integrations/next` |
+| Batching | DataLoader (10 loaders instanciados por request) |
+| Persistencia | Supabase PostgreSQL con driver `postgres` (`postgres.js`) sobre Session Pooler |
+| Observabilidad y tests | Pino, `AsyncLocalStorage`, Vitest |
 | Despliegue | Vercel (Fluid Compute, runtime Node.js) |
 
 ---
 
 ## Cómo se aplicó CQRS
 
-La segregación no es conceptual: está en el árbol de carpetas, en el esquema de la base y
-en el contrato GraphQL. Se puede verificar leyendo, no hay que creer en la palabra.
+La segregación está materializada en la estructura de carpetas, en el esquema relacional y
+en el contrato GraphQL.
 
 ### Separación técnica
 
@@ -94,10 +107,10 @@ en el contrato GraphQL. Se puede verificar leyendo, no hay que creer en la palab
 | Carpeta | `src/server/query-side/` | `src/server/command-side/` |
 | Operaciones | `Query` | `Mutation` |
 | Tablas | `medication_catalog_projection`, `order_projection` | `medications`, `carts`, `orders`, `order_items`, `prescriptions`, `stock_reservations` |
-| SQL permitido | solo `SELECT` | `INSERT` / `UPDATE` / `DELETE` dentro de transacciones |
-| Forma de los datos | desnormalizada, una tabla por pantalla | normalizada, una tabla por concepto |
+| SQL permitido | solo `SELECT` | `INSERT` / `UPDATE` / `DELETE` en transacciones |
+| Forma de los datos | desnormalizada, optimizada por vista | normalizada, una tabla por entidad |
 
-### Comandos que expresan intención, no CRUD
+### Comandos basados en intención, no CRUD
 
 ```graphql
 createCart(patientId: ID!): CartPayload!
@@ -109,59 +122,58 @@ dispatchOrder(orderId: ID!): OrderPayload!
 cancelOrder(orderId: ID!, reason: NonEmptyString!): OrderPayload!
 ```
 
-No existe un `updateCart` ni un `saveOrder`. **Adjuntar una fórmula médica** es un acto de
-negocio distinto de **agregar un medicamento**, y por eso son dos comandos: en la farmacia
-real ocurren en momentos distintos y los hace gente distinta.
+No existe un `updateCart` ni un `saveOrder` genérico. **Adjuntar una fórmula médica** es un
+acto de dominio distinto a **agregar un medicamento**: ocurren en momentos distintos y
+disparan validaciones independientes.
 
-### Las invariantes viven en un módulo puro
+### Invariantes en un módulo de dominio puro
 
 [`src/server/command-side/domain/invariants.ts`](src/server/command-side/domain/invariants.ts)
-no importa Postgres, ni GraphQL, ni HTTP. Solo reglas:
+no depende de Postgres, GraphQL ni HTTP; concentra únicamente las reglas del negocio:
 
 ```ts
 checkPrescription(lines, prescription)  // INVARIANTE 1: control de fórmula médica
 checkStock(lines)                       // INVARIANTE 2: disponibilidad de inventario
-canTransition(from, to)                 // ciclo de vida legal de una orden
+canTransition(from, to)                 // máquina de estados válida de una orden
 ```
 
-Eso las hace verificables sin infraestructura:
-[15 pruebas](src/server/command-side/domain/invariants.test.ts) corren con `npm test` en
-un segundo, sin base de datos.
+Esto permite verificarlas de forma aislada y determinista:
+[15 pruebas unitarias](src/server/command-side/domain/invariants.test.ts) se ejecutan con
+`npm test` en menos de un segundo, sin base de datos.
 
-### La atomicidad es del motor, no de la aplicación
+### Atomicidad garantizada por el motor de base de datos
 
-El descuento de inventario lleva la condición **dentro** del `UPDATE`:
+El descuento de inventario aplica la guarda **dentro** del propio `UPDATE`:
 
 ```sql
 update public.medications
    set stock = stock - $cantidad
  where id = $id
-   and stock >= $cantidad     -- ← acá está la correctitud
+   and stock >= $cantidad
 returning stock
 ```
 
-Si entre la validación y el commit otra transacción se llevó las últimas unidades, esta
-sentencia afecta **0 filas** y el comando aborta con `OutOfStockError`. Dos compras
-simultáneas del último medicamento no pueden ganar las dos. Los locks se toman con
-`FOR UPDATE` en orden ascendente de id para que dos pedidos que compartan medicamentos no
-puedan entrelazarse en un deadlock.
+Si entre la validación inicial y el commit otra transacción consume las últimas unidades,
+la sentencia afecta **0 filas** y el comando revierte con `OutOfStockError`. Además, las
+filas de `medications` se bloquean con `FOR UPDATE` en orden ascendente de `id` para evitar
+deadlocks entre pedidos concurrentes que compartan medicamentos.
 
-### Errores de negocio ≠ errores de transporte
+### Errores de negocio tipados en el payload
 
-Un medicamento agotado no es un fallo del servidor: es un resultado válido del comando. Por
-eso viaja **dentro del payload**, tipado, y no en el array `errors` del protocolo:
+Un medicamento agotado o una receta faltante son resultados esperados del dominio, no
+errores 500 de transporte. Por eso forman parte del contrato de respuesta:
 
 ```graphql
 type PlaceOrderPayload {
   order: OrderProjection
-  errors: [CommandError!]!     # interfaz con 5 implementaciones
+  errors: [CommandError!]!     # interfaz con 5 tipos concretos
 }
 ```
 
-El cliente hace `... on OutOfStockError { available }` y pinta el faltante en el campo
-correcto, en vez de mostrar un "error 500" genérico.
+El cliente discrimina con fragments (`... on OutOfStockError { available }`) y presenta el
+contexto exacto al usuario sin depender de códigos de error genéricos.
 
-Más detalle en [`docs/cqrs.md`](docs/cqrs.md).
+Más detalle técnico en [`docs/cqrs.md`](docs/cqrs.md).
 
 ---
 
@@ -169,7 +181,8 @@ Más detalle en [`docs/cqrs.md`](docs/cqrs.md).
 
 ### El problema
 
-La grilla del catálogo pide 20 medicamentos y, de cada uno, su categoría terapéutica:
+Al listar 20 medicamentos con su categoría terapéutica y el conteo de productos por
+categoría:
 
 ```graphql
 query CatalogoAnidado {
@@ -180,8 +193,8 @@ query CatalogoAnidado {
 }
 ```
 
-GraphQL ejecuta el resolver de `category` **una vez por medicamento** y el de
-`medicationCount` **una vez por categoría devuelta**. Resolviendo cada uno por su cuenta:
+Sin batching, GraphQL ejecuta el resolver de `category` por cada medicamento y el de
+`medicationCount` por cada categoría devuelta:
 
 ```
  1  SELECT de la página
@@ -189,13 +202,13 @@ GraphQL ejecuta el resolver de `category` **una vez por medicamento** y el de
 20  SELECT … WHERE id = $1   (categoría de cada medicamento)
 20  SELECT … WHERE id = $1   (conteo de cada categoría)
 ───
-42 consultas para pintar una grilla
+42 consultas SQL para renderizar una sola grilla
 ```
 
 ### La solución
 
-Los resolvers anidados no consultan la base: piden una clave a un **DataLoader**, que
-acumula todas las claves del mismo tick del event loop y ejecuta **una** consulta
+Los resolvers anidados delegan la lectura a un **DataLoader**, que agrupa y deduplica todas
+las claves solicitadas en el mismo tick del event loop en una sola sentencia
 `WHERE id = ANY($1)`.
 
 ```ts
@@ -205,9 +218,9 @@ MedicationSummary: {
 }
 ```
 
-### El resultado, medido
+### Resultado medido
 
-Log real del servidor con la query de arriba:
+Salida real del servidor para la query anterior:
 
 ```
 [dataloader] categoryById: 11 clave(s) agrupada(s) en 1 consulta SQL
@@ -215,15 +228,14 @@ Log real del servidor con la query de arriba:
 [graphql] CatalogoAnidado resuelta con 4 consulta(s) SQL
 ```
 
-**42 → 4.** Fíjate en el `11`: son 20 medicamentos pero solo 11 categorías distintas. El
-DataLoader además **deduplica** antes de agrupar, así que la consulta lleva 11 claves y no
-20.
+**De 42 a 4 consultas SQL.** Para 20 medicamentos que comparten 11 categorías, DataLoader
+deduplica las claves antes de consultar a PostgreSQL.
 
-### Los 9 loaders
+### Los 10 DataLoaders
 
-| Loader | Consulta en lote | Resuelve |
+| Loader | Consulta agrupada | Resuelve |
 |---|---|---|
-| `medicationById` | `medication_catalog_projection WHERE medication_id = ANY($1)` | `Query.medication`, ítems de una orden, ítems del carrito |
+| `medicationById` | `medication_catalog_projection WHERE medication_id = ANY($1)` | `Query.medication`, ítems de orden y de carrito |
 | `categoryById` | `categories WHERE id = ANY($1)` | `MedicationSummary.category`, `Medication.category` |
 | `laboratoryById` | `laboratories WHERE id = ANY($1)` | `Medication.laboratory` |
 | `activeIngredientById` | `active_ingredients WHERE id = ANY($1)` | `Medication.activeIngredient` |
@@ -232,175 +244,148 @@ DataLoader además **deduplica** antes de agrupar, así que la consulta lleva 11
 | `medicationsByLaboratoryId` | `row_number() OVER (PARTITION BY laboratory_id)` | `Laboratory.medications` |
 | `orderById` | `order_projection WHERE order_id = ANY($1)` | `Query.order` |
 | `orderHasPendingEvents` | `domain_events WHERE processed_at IS NULL` | `OrderProjection.freshness` |
+| `cartItemsByCartId` | `cart_items JOIN medications WHERE cart_id = ANY($1)` | `Cart.items`, `Cart.subtotal`, `Cart.requiresPrescription` |
 
-### Dos detalles que son fáciles de arruinar
+### Garantías de implementación
 
-1. **Los loaders se crean por request**, en [`src/server/context.ts`](src/server/context.ts),
-   nunca a nivel de módulo. Un loader global cachearía el stock de un medicamento entre
-   pacientes distintos y terminaríamos vendiendo inventario que ya no existe. En un
-   e-commerce de zapatos sería un bug; acá es un problema de salud.
-2. **La función de lote devuelve un arreglo del mismo tamaño y en el mismo orden** que las
-   claves recibidas. Por eso todo pasa por `indexBy`/`groupBy` y jamás se devuelve directo
-   lo que vino de Postgres, porque Postgres no garantiza el orden y DataLoader lo exige.
-
-### Auditoría permanente
-
-Un plugin de Apollo Server cierra cada operación informando cuánto costó:
-
-```
-[graphql] CatalogMedications resuelta con 4 consulta(s) SQL
-```
-
-El conteo se lleva en un `AsyncLocalStorage` por request. Si alguien rompe un loader, el
-número salta y se ve en el log sin tener que buscarlo.
+1. **Instanciación por request** en [`src/server/context.ts`](src/server/context.ts), nunca
+   a nivel de módulo: evita filtrar caché de stock entre peticiones de distintos pacientes.
+2. **Alineación estricta de resultados:** toda función batch indexa con `indexBy`/`groupBy`
+   para devolver el arreglo en el mismo orden y longitud que las claves recibidas (ya que
+   PostgreSQL no garantiza orden en `ANY($1)`).
+3. **Auditoría continua de SQL:** un plugin de Apollo Server combinado con
+   `AsyncLocalStorage` registra al final de cada operación cuántas consultas SQL ejecutó,
+   haciendo evidente cualquier regresión de N+1.
 
 ---
 
-## Zero-REST
+## Arquitectura Zero-REST
 
-El enunciado prohíbe REST en el canal de clientes. Cómo se cumple y cómo se verifica:
+Toda la superficie de red de la aplicación converge en un único endpoint GraphQL, sin rutas
+REST auxiliares ni llamadas `fetch` ad-hoc desde componentes:
 
 | Verificación | Resultado |
 |---|---|
-| Rutas de servidor en toda la app | **una**: `src/app/graphql/route.ts` |
-| `fetch()` o `axios` fuera de Apollo en el cliente | **ninguno** |
-| URL de las queries y mutations | `POST /graphql` |
-| URL de las subscriptions | `POST /graphql` con `accept: text/event-stream` |
+| Route Handlers en Next.js | **1**: `src/app/graphql/route.ts` |
+| Llamadas `fetch()` o `axios` fuera de Apollo | **0** |
+| Queries y Mutations | `POST /graphql` (`application/json`) |
+| Subscriptions en tiempo real | `POST /graphql` (`accept: text/event-stream`) |
 
 ```bash
 # Auditoría reproducible
-find src/app -name "route.ts"                    # -> solo src/app/graphql/route.ts
-grep -rnE "(^|[^a-zA-Z])fetch\(|axios" src/app src/components src/lib --exclude-dir=apollo   # -> vacío
+find src/app -name "route.ts"                                                          # -> solo src/app/graphql/route.ts
+grep -rnE "(^|[^a-zA-Z])fetch\(|axios" src/app src/components src/lib --exclude-dir=apollo  # -> vacío
 ```
 
-Dos decisiones refuerzan la restricción más allá del mínimo:
-
-- **La ruta es `/graphql`, no `/api/graphql`.** En la pestaña Network se lee literalmente
-  `POST /graphql`, sin un prefijo `/api/` que invite a preguntar si hay una API REST debajo.
-- **Las subscriptions van por SSE en el mismo endpoint**, no por un WebSocket en otro
-  puerto. Absolutamente todo el tráfico de la aplicación converge en una sola URL.
-
-También en la base: las tablas tienen **RLS activa y sin políticas**, así que las claves
-públicas de Supabase no pueden leer nada por PostgREST. El único camino a los datos es el
-servidor GraphQL.
+En la base de datos, todas las tablas tienen **Row-Level Security (RLS) habilitada sin
+políticas públicas** (deny-all), de modo que la API PostgREST de Supabase no expone datos y
+el único punto de entrada es el servidor GraphQL.
 
 ---
 
-## Consistencia eventual
+## Consistencia eventual y tiempo real
 
-> *"¿Qué ve el usuario mientras la orden está siendo validada o el stock se está
-> sincronizando?"* (pregunta textual del enunciado).
+En un sistema CQRS con proyecciones asíncronas existe una pregunta clave de experiencia de
+usuario: **¿qué ve el paciente mientras su pedido termina de consolidarse o el stock se
+sincroniza?**
 
-La respuesta de este sistema: **ve su pedido, y ve que todavía se está consolidando.** No
-se le esconde la latencia ni se le miente con un dato viejo presentado como definitivo.
+En Afirmative Pill el sistema **muestra el pedido de inmediato e indica explícitamente que
+se está consolidando**, evitando tanto pantallas vacías ("pedido no encontrado") como datos
+obsoletos presentados como definitivos.
 
-### El mecanismo
+### Flujo de eventos
 
 ```
 placeOrder
   │
-  ├─ BEGIN ─ descuenta stock ─ crea orden ─ inserta OrderPlaced en el outbox ─ COMMIT
+  ├─ BEGIN ─ descuenta stock ─ crea orden ─ inserta OrderPlaced en domain_events ─ COMMIT
   │
-  ├─→ responde YA con la orden marcada freshness: SYNCING
+  ├─→ responde de inmediato con freshness: SYNCING
   │
-  └─→ waitUntil(drainOutbox())   ← corre DESPUÉS de la respuesta
+  └─→ waitUntil(drainOutbox())   ← se ejecuta tras enviar la respuesta HTTP
          │
-         └─ reconstruye order_projection ─ trigger pg_notify ─ push por SSE al cliente
+         └─ actualiza order_projection ─ trigger pg_notify ─ push por SSE al cliente
 ```
 
-### El contrato lo declara
+### Contrato explícito de frescura
 
 ```graphql
 enum ProjectionFreshness { UP_TO_DATE  SYNCING }
 
 type OrderProjection {
-  freshness: ProjectionFreshness!   # ¿esto ya incorporó mi comando?
-  version: Int!                     # cuántos eventos lleva aplicados
+  freshness: ProjectionFreshness!   # indica si quedan eventos pendientes en el outbox
+  version: Int!                     # número de actualizaciones proyectadas
 }
 ```
 
-`freshness` se calcula preguntándole al outbox si quedan eventos sin procesar para ese
-agregado. Se hace con DataLoader, así que cuesta una consulta para todas las órdenes de la
-respuesta.
+`freshness` consulta los eventos pendientes del outbox mediante `orderHasPendingEvents`
+(batched con DataLoader).
 
-### Lo que ve el paciente
+### Experiencia en el cliente
 
-1. Confirma la compra → el servidor responde de inmediato con `freshness: SYNCING`.
-2. La UI navega al seguimiento y muestra *"Consolidando tu pedido…"* con un indicador vivo.
-3. El projector termina, emite `NOTIFY`, y la subscription empuja el estado consolidado.
-4. El banner desaparece solo. Sin recargar, sin polling, sin `refetch`.
+1. Al confirmar la compra, el servidor responde inmediatamente con `freshness: SYNCING`.
+2. La pantalla de seguimiento muestra el pedido junto a un indicador de sincronización.
+3. Cuando el projector actualiza `order_projection`, el trigger emite `NOTIFY` y la
+   subscription SSE empuja el estado consolidado (`UP_TO_DATE`, `version: 1`) sin recargas
+   ni polling.
 
-Medido en el flujo real:
+La variable `PROJECTION_DELAY_MS` (configurable; `1200` ms en demo, `0` en producción de
+baja latencia) permite observar la transición `SYNCING → UP_TO_DATE` en vivo.
 
-```
-inmediatamente después del comando:  freshness=SYNCING     version=0
-a los 2.5 s:                         freshness=UP_TO_DATE  version=1
-```
+### Excepciones documentadas de read-your-writes
 
-La variable `PROJECTION_DELAY_MS` (1200 ms por defecto) **exagera la ventana a propósito**
-para que sea visible en la sustentación. En producción iría en 0, pero la ventana existe
-igual, y el diseño la contempla en vez de asumir que no está.
-
-### Read-your-writes donde hace falta
-
-Dos lugares se apartan de "leer solo proyecciones", y los dos están documentados donde
-viven:
-
-- **`Query.cart`** lee el write model. El carrito es el borrador privado del propio
-  paciente: si agrega un medicamento tiene que verlo al instante. Proyectarlo agregaría
-  latencia sin ningún beneficio.
-- **`Query.order`** cae al write model *solo* mientras la proyección está atrasada, y lo
-  declara devolviendo `SYNCING`. Sin ese fallback, entrar a "mi pedido" en el primer
-  segundo mostraría "pedido no encontrado" justo después de haber comprado.
+- **`Query.cart`** lee directamente el write model porque es el borrador privado del
+  paciente y requiere consistencia inmediata al agregar o quitar ítems.
+- **`Query.order`** hace fallback al write model únicamente mientras la proyección aún no
+  alcanza al comando, declarando `freshness: SYNCING` y disparando el drenado del outbox en
+  segundo plano como red de seguridad.
 
 ---
 
 ## Schema GraphQL
 
-El contrato completo está en [`schema.graphql`](schema.graphql) (543 líneas, 51 tipos). Se
-ensambla con `npm run schema` desde cuatro módulos:
+El contrato completo está ensamblado en [`schema.graphql`](schema.graphql) (543 líneas, 51
+tipos) a partir de cuatro módulos SDL:
 
-| Módulo | Contenido |
+| Módulo | Responsabilidad |
 |---|---|
 | `src/server/schema/scalars.graphql` | `DateTime`, `Date`, `Money`, `PositiveInt`, `NonEmptyString`, `URL` |
-| `src/server/schema/catalog.graphql` | catálogo, facetas, paginación (read side) |
-| `src/server/schema/ordering.graphql` | carrito, órdenes, recetas, errores de comando (write side) |
+| `src/server/schema/catalog.graphql` | Catálogo, facetas dinámicas, paginación por cursor (read side) |
+| `src/server/schema/ordering.graphql` | Carrito, órdenes, recetas y errores de dominio (write side) |
 | `src/server/schema/root.graphql` | `Query`, `Mutation`, `Subscription` |
 
-### Scalars personalizados, y por qué
+### Validación en el borde con scalars personalizados
 
-| Scalar | Qué impide |
+| Scalar | Garantía |
 |---|---|
-| `Money` | Precios negativos. Normaliza el `numeric(12,2)` que Postgres entrega como string a un entero en COP. |
-| `PositiveInt` | Pedir "0 unidades" o "-2 unidades". Es un error de contrato, no de negocio. |
-| `NonEmptyString` | Que el registro médico de una fórmula llegue como `""` o `"   "`. |
-| `URL` | Un soporte de receta que no sea una URL absoluta. |
-| `Date` / `DateTime` | Que el cliente adivine el formato de fecha. |
+| `Money` | Rechaza montos negativos y normaliza `numeric(12,2)` de PostgreSQL a entero COP. |
+| `PositiveInt` | Impide cantidades `<= 0` antes de llegar al dominio. |
+| `NonEmptyString` | Rechaza cadenas vacías o solo espacios en campos obligatorios. |
+| `URL` | Exige URLs absolutas válidas para el soporte documental de fórmulas médicas. |
+| `Date` / `DateTime` | Estandariza el intercambio de fechas ISO. |
 
-La validación ocurre en el borde del contrato, antes de que el dominio se entere.
-
-### Anti over-fetching: dos tipos para dos pantallas
+### Prevención de over-fetching
 
 ```graphql
-type MedicationSummary {        # la grilla: 9 campos
+type MedicationSummary {        # vista de grilla: 9 campos ligeros
   id  sku  name  dosage  presentation  price
   requiresPrescription  inStock  category
 }
 
-type Medication {               # la ficha: todo lo anterior + clínica y relaciones
+type Medication {               # vista de detalle: añade ficha clínica y relaciones
   …  stock  description
   activeIngredient  laboratory  category  relatedMedications
 }
 ```
 
-Pintar 50 tarjetas **no** descarga 50 fichas clínicas. En la demo se ve en la respuesta
-Network: trae exactamente los campos pedidos y ninguno más.
+Renderizar el catálogo nunca descarga descripciones clínicas ni relaciones completas que
+solo se necesitan en la ficha individual.
 
 ---
 
 ## Modelo de datos
 
-### Write model: normalizado, fuente de verdad
+### Write model (normalizado)
 
 ```
 laboratories        active_ingredients      categories
@@ -413,28 +398,24 @@ orders ─ order_items ──────┤
         stock_reservations ┘
 ```
 
-### Read model: desnormalizado, una tabla por pantalla
+### Read model (proyecciones desnormalizadas)
 
-| Tabla | Sirve | Cómo |
+| Tabla | Vista servida | Estrategia |
 |---|---|---|
-| `medication_catalog_projection` | catálogo y ficha | 17 columnas planas + `search_vector tsvector` generado. Cero JOIN. |
-| `order_projection` | seguimiento e historial | ítems embebidos en `jsonb`. Un `SELECT` por clave primaria resuelve la pantalla entera. |
+| `medication_catalog_projection` | Catálogo y detalle | 17 columnas planas + `search_vector tsvector` generado. Cero `JOIN`. |
+| `order_projection` | Seguimiento e historial | Ítems embebidos en `jsonb`. Un solo `SELECT` por clave primaria. |
 
-### Outbox
+### Outbox e índices
 
-`domain_events (aggregate_type, aggregate_id, event_type, payload, occurred_at, processed_at)`
-con **índice parcial** sobre lo no procesado: ocupa lo que ocupa la cola pendiente (casi
-siempre vacía), no la historia completa.
+- **`domain_events`** con índice parcial sobre `processed_at IS NULL` para mantener el
+  escaneo de eventos pendientes acotado al tamaño de la cola activa.
+- **`GIN` sobre `search_vector`** para búsqueda full-text en español (raíces y acentos).
+- **`GIN` con `gin_trgm_ops`** sobre el nombre comercial para tolerar subcadenas y errores
+  tipográficos.
+- **Índices B-tree** en todas las claves foráneas consultadas por los DataLoaders con
+  `= ANY($1)`, más índice parcial para `in_stock`.
 
-### Índices
-
-- `GIN` sobre `search_vector`: búsqueda de texto en español, con acentos y raíces.
-- `GIN` con `gin_trgm_ops` sobre el nombre comercial: tolerante a subcadenas y typos.
-- B-tree en **todas** las claves foráneas: Postgres no las indexa solo, y son exactamente
-  las columnas que los DataLoaders consultan con `= ANY($1)`.
-- Índices parciales para `in_stock` y para el outbox pendiente.
-
-Verificación de que la búsqueda entra por el índice:
+Plan de ejecución verificado para búsqueda full-text:
 
 ```
 Bitmap Index Scan on medication_catalog_search_idx
@@ -444,9 +425,9 @@ Execution Time: 0.172 ms
 
 ### Dataset
 
-Los 50 medicamentos provistos por el docente están en
-[`db/seed/medications.csv`](db/seed/) y se normalizan en 16 laboratorios, 14 categorías
-terapéuticas y 50 principios activos. 27 requieren fórmula médica, 23 son de venta libre.
+El seed inicial en [`db/seed/medications.csv`](db/seed/) carga 50 medicamentos
+normalizados en 16 laboratorios, 14 categorías terapéuticas y 50 principios activos (27 con
+fórmula médica y 23 de venta libre).
 
 ---
 
@@ -455,44 +436,40 @@ terapéuticas y 50 principios activos. 27 requieren fórmula médica, 23 son de 
 ### Requisitos
 
 - Node.js 20 o superior
-- Un proyecto de Supabase (PostgreSQL)
+- Una instancia PostgreSQL (local o proyecto en Supabase)
 
-### 1. Instalar
+### 1. Clonar e instalar dependencias
 
 ```bash
-git clone <este-repositorio>
+git clone https://github.com/Firewallrbn/AFIRMATIVE-PILL.git
 cd AFIRMATIVE-PILL
 npm install
 ```
 
-### 2. Configurar el entorno
+### 2. Configurar variables de entorno
 
-Copiar [`.env.example`](.env.example) a `.env.local` y completar:
+Copia [`.env.example`](.env.example) a `.env.local` y completa tus credenciales:
 
 ```bash
-DATABASE_URL="postgresql://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres"
-DIRECT_URL="postgresql://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres"
+DATABASE_URL="postgresql://postgres.<project_ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres"
+DIRECT_URL="postgresql://postgres.<project_ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres"
 PROJECTION_DELAY_MS=1200
+PG_POOL_MAX=3
 LOG_LEVEL=debug
 ```
 
-Las dos cadenas son la misma: la del botón **Connect** del dashboard de Supabase, pestaña
-*Session pooler* (puerto 5432). `DIRECT_URL` se usa para las migraciones y para la conexión
-dedicada de las subscriptions.
+Ambas variables apuntan al **Session pooler** de Supabase (puerto `5432`). `DIRECT_URL` se
+utiliza tanto en migraciones (`npm run db:setup`) como en la conexión dedicada para
+`LISTEN/NOTIFY` de las GraphQL Subscriptions.
 
-> **No usar el *Transaction pooler* (6543).** Con el driver `postgres.js`, cuando llegan
-> varias peticiones al mismo tiempo, algunas consultas quedan colgadas sin respuesta. Medido
-> aislando solo el driver: 23 de 36 consultas en paralelo colgadas en modo transacción, 0
-> de 36 en modo sesión.
->
-> **Subir el *Pool Size* a 40** en Supabase ▸ Database Settings ▸ *Connection pooling*. En
-> modo sesión el máximo de clientes simultáneos es igual al Pool Size (15 por defecto), y
-> cada instancia de Vercel usa hasta 4 conexiones. Con 15, cuatro peticiones simultáneas ya
-> fallaban con `EMAXCONNSESSION`; con 40, 0 errores en 40 peticiones de a 5 en paralelo.
-
-> **Importante**: si la contraseña tiene `@ : / ? # [ ] %`, hay que codificarla en
-> porcentaje (`%` → `%25`). Y el puerto 5432 tiene que ser el del **pooler de sesión**, no
-> la conexión directa: la directa es IPv6 y las funciones de Vercel no la alcanzan.
+> **Notas operativas con Supabase + `postgres.js`:**
+> - **Usar Session pooler (`5432`) y no Transaction pooler (`6543`):** en pruebas de carga
+>   aislando el driver, el modo transacción dejó consultas colgadas bajo concurrencia
+>   (23/36) frente a 0/36 en modo sesión.
+> - **Configurar *Pool Size* en 40** en Supabase ▸ Database Settings ▸ *Connection pooling*
+>   para absorber múltiples instancias serverless sin alcanzar `EMAXCONNSESSION`.
+> - Si la contraseña contiene `@ : / ? # [ ] %`, debe codificarse en porcentaje
+>   (`%` → `%25`).
 
 ### 3. Crear el esquema y cargar el dataset
 
@@ -500,29 +477,30 @@ dedicada de las subscriptions.
 npm run db:setup
 ```
 
-Aplica las 5 migraciones de `db/migrations/` en orden y carga los 50 medicamentos. Es
-idempotente: se puede volver a correr sobre una base ya inicializada.
+Ejecuta de forma idempotente las 5 migraciones de `db/migrations/` y carga el catálogo
+inicial.
 
-### 4. Levantar
+### 4. Iniciar en desarrollo
 
 ```bash
 npm run dev
 ```
 
-- Aplicación: http://localhost:3000
-- GraphQL (Apollo Sandbox): http://localhost:3000/graphql
+- Aplicación web: http://localhost:3000
+- Apollo Sandbox / GraphQL: http://localhost:3000/graphql
 
-### Scripts
+### Scripts disponibles
 
-| Comando | Qué hace |
+| Comando | Descripción |
 |---|---|
-| `npm run dev` | Servidor de desarrollo (ensambla el SDL antes de arrancar) |
-| `npm run build` | Build de producción |
-| `npm run schema` | Regenera `schema.graphql` desde los módulos SDL |
-| `npm run db:setup` | Migraciones + seed |
-| `npm test` | Pruebas de invariantes del dominio |
-| `npm run typecheck` | `tsc --noEmit` |
-| `node scripts/e2e-flow.mjs` | Recorrido completo del dominio contra el servidor levantado |
+| `npm run dev` | Ensambla el schema SDL e inicia Next.js en desarrollo |
+| `npm run build` | Ensambla el schema SDL y genera el build de producción |
+| `npm run schema` | Regenera `schema.graphql` desde `src/server/schema/*.graphql` |
+| `npm run db:setup` | Aplica migraciones y carga el seed idempotente |
+| `npm test` | Ejecuta las pruebas unitarias de invariantes del dominio (Vitest) |
+| `npm run typecheck` | Verificación estricta de tipos (`tsc --noEmit`) |
+| `npm run lint` | Análisis estático con ESLint |
+| `node scripts/e2e-flow.mjs` | Recorrido E2E completo contra un servidor en ejecución |
 
 ### Despliegue en Vercel
 
@@ -533,31 +511,32 @@ vercel env add DIRECT_URL production
 vercel deploy --prod
 ```
 
-El proyecto se configura desde [`vercel.ts`](vercel.ts): runtime Node.js (nunca Edge, porque se
-necesitan sockets TCP para Postgres) y `maxDuration` de 300 s para que los streams SSE de
-las subscriptions no se corten.
+El proyecto usa [`vercel.ts`](vercel.ts) junto con los exports de segmento en
+`src/app/graphql/route.ts` (`runtime = 'nodejs'`, `maxDuration = 300`) para soportar
+sockets TCP hacia PostgreSQL y mantener abiertas las subscriptions SSE.
 
 ---
 
-## Verificación
+## Verificación y pruebas
 
-### Pruebas de invariantes
+### Pruebas unitarias de invariantes
 
 ```bash
 npm test
 ```
 
-15 pruebas sobre el módulo de dominio, sin base de datos: fórmula médica obligatoria, stock
-exacto como caso límite, transiciones ilegales de estado, cálculo del total.
+Valida sin infraestructura externa el control de fórmulas médicas, stock exacto en casos
+límite, transiciones legales del ciclo de vida de órdenes y cálculo de totales (15 tests).
 
-### Recorrido completo del dominio
+### Recorrido E2E de negocio
 
 ```bash
-npm run dev                    # en otra terminal
-node scripts/e2e-flow.mjs
+npm run dev                    # en una terminal
+node scripts/e2e-flow.mjs      # en otra terminal
 ```
 
-Ejercita los tres escenarios del enunciado contra la base real y verifica:
+Verifica contra PostgreSQL el flujo completo de catálogo, carrito, receta, orden,
+consistencia eventual, máquina de estados, control de stock e idempotencia:
 
 ```
 ✓ rechazado con PRESCRIPTION_REQUIRED — medicamentos señalados: Alprazolam Calmpill
@@ -569,9 +548,9 @@ Ejercita los tres escenarios del enunciado contra la base real y verifica:
 ✓ devolvió la MISMA orden, no creó una nueva
 ```
 
-### Evidencia del batching
+### Trazabilidad de DataLoader
 
-Con `LOG_LEVEL=debug`, cada lote y cada operación quedan en la consola del servidor:
+Con `LOG_LEVEL=debug`, la consola del servidor imprime el resumen por lote y por operación:
 
 ```
 [dataloader] categoryById: 11 clave(s) agrupada(s) en 1 consulta SQL
@@ -580,20 +559,19 @@ Con `LOG_LEVEL=debug`, cada lote y cada operación quedan en la consola del serv
 
 ---
 
-## Decisiones de diseño
+## Decisiones de arquitectura
 
-| Decisión | Por qué |
+| Decisión | Justificación |
 |---|---|
-| **Monolito modular**, no federación | El enunciado permite ambas. La separación por bounded context ya existe en `src/server/` (`query-side`, `command-side`) y puede extraerse a subgraphs sin tocar el contrato. La federación agregaba dos procesos y riesgo sin agregar aprendizaje. |
-| **Una sola app Next.js** | Un solo despliegue, sin CORS, sin dos URLs. Frontend (`src/app/`) y backend (`src/server/`) siguen estrictamente separados por carpeta; la única superficie de contacto es `src/app/graphql/route.ts`. |
-| **`postgres.js` y no `supabase-js`** | `supabase-js` habla PostgREST por debajo, lo que complicaría demostrar batching real y transacciones. Con SQL directo tenemos `= ANY($1)` para los DataLoaders y `BEGIN/COMMIT` para el comando de compra. |
-| **SSE y no WebSocket** para subscriptions | Va por el mismo `/graphql`, es nativo en funciones serverless y no depende de la API experimental de upgrade de Vercel. El contrato `type Subscription` es idéntico. |
-| **Outbox y no Event Sourcing completo** | El taller evalúa la segregación y el manejo de la consistencia eventual, no el event store. El outbox da consistencia eventual real y observable sin el costo de reconstruir estado desde eventos. |
-| **Transacción en TypeScript y no en PL/pgSQL** | Las invariantes quedan en un módulo de dominio testeable sin base de datos, en vez de repartidas entre SQL y aplicación. La atomicidad es la misma: vive en el `UPDATE … WHERE stock >= cantidad`. |
-| **Carrito como agregado del servidor** | El enunciado nombra "creación de carritos" y "adición de medicamentos" como comandos de dominio. Guardarlo en el navegador habría creado dos verdades y ninguna confiable. |
-| **Pooler en modo sesión (5432), no transacción (6543)** | El modo transacción es el recomendado para serverless, pero con `postgres.js` deja consultas colgadas bajo concurrencia (23 de 36 en la prueba aislada). El modo sesión no falla (0 de 36). El costo es que cada instancia de Vercel ocupa hasta 3 conexiones fijas (`PG_POOL_MAX`), algo aceptable para el tráfico del proyecto. |
-| **`prepare: false` en el driver** | Se mantiene para que el código siga funcionando si algún día se vuelve a un pooler en modo transacción, donde los prepared statements con nombre se pierden entre requests. |
-| **RLS activa sin políticas** | Deny-all deliberado. El acceso es exclusivamente por el servidor GraphQL con rol privilegiado; las claves públicas de Supabase no leen nada. Esto aparece como aviso INFO en el linter de Supabase y es intencional. |
+| **Monolito modular frente a federación** | `query-side` y `command-side` ya operan como contextos desacoplados que pueden extraerse a subgraphs sin cambiar el contrato, evitando la sobrecarga operativa prematura de múltiples servicios. |
+| **Aplicación unificada en Next.js** | Un solo despliegue, sin CORS ni múltiples URLs; frontend (`src/app/`) y backend (`src/server/`) mantienen frontera estricta en `src/app/graphql/route.ts`. |
+| **`postgres.js` frente a `supabase-js`** | Permite control directo sobre `= ANY($1)` en DataLoaders, transacciones explícitas (`BEGIN/COMMIT`), `FOR UPDATE` y `LISTEN/NOTIFY` sin pasar por PostgREST. |
+| **SSE en `/graphql` frente a WebSockets** | Compatible nativamente con funciones serverless en Vercel, comparte la misma URL y preserva intacto el contrato `type Subscription`. |
+| **Outbox transaccional frente a Event Sourcing completo** | Entrega consistencia eventual real, auditable y resiliente sin el costo de reconstruir agregados completos a partir de logs de eventos. |
+| **Invariantes en TypeScript + guarda atómica en SQL** | Reglas de dominio testeables en memoria y en milisegundos, manteniendo la atomicidad definitiva en el motor (`UPDATE … WHERE stock >= cantidad`). |
+| **Carrito como agregado del servidor** | Evita desincronización entre estado local del navegador y el servidor en un dominio donde los ítems determinan si se exige receta médica. |
+| **Session pooler (`5432`) + `prepare: false`** | Estabilidad verificada bajo concurrencia con `postgres.js`, conservando compatibilidad para migrar a transaction poolers si cambia el driver. |
+| **RLS activa sin políticas (deny-all)** | Cierra por completo el acceso directo desde claves públicas de Supabase; todo el tráfico queda mediado por la capa GraphQL. |
 
 ---
 
@@ -601,52 +579,49 @@ Con `LOG_LEVEL=debug`, cada lote y cada operación quedan en la consola del serv
 
 ```
 AFIRMATIVE-PILL/
-├── schema.graphql                  ← contrato completo (generado)
+├── schema.graphql                  ← contrato GraphQL completo (generado)
 ├── db/
-│   ├── migrations/                 ← 5 migraciones versionadas
-│   └── seed/                       ← dataset de 50 medicamentos
+│   ├── migrations/                 ← 5 migraciones SQL versionadas
+│   └── seed/                       ← dataset normalizado de 50 medicamentos
 ├── docs/
-│   ├── ENUNCIADO.md                ← enunciado del taller
-│   ├── PLAN.md                     ← plan de trabajo y bitácora de decisiones
-│   ├── capturas/                   ← capturas de la aplicación
 │   ├── arquitectura.mmd / .png     ← diagrama de arquitectura (fuente e imagen)
-│   └── cqrs.md                     ← comandos, eventos, proyecciones
+│   ├── capturas/                   ← capturas de la aplicación
+│   └── cqrs.md                     ← diseño detallado de comandos, eventos y proyecciones
 ├── scripts/
-│   ├── build-schema.mjs            ← ensambla el SDL
-│   ├── db-setup.mts                ← migraciones + seed
-│   └── e2e-flow.mjs                ← recorrido del dominio
+│   ├── build-schema.mjs            ← ensamblador del schema SDL
+│   ├── db-setup.mts                ← migraciones y carga inicial idempotente
+│   └── e2e-flow.mjs                ← prueba E2E del flujo completo de dominio
 └── src/
-    ├── app/                        ← FRONTEND (+ la única ruta de red)
-    │   ├── page.tsx                    catálogo
-    │   ├── medicamentos/[id]/          ficha técnica
-    │   ├── carrito/                    carrito y fórmula médica
-    │   ├── ordenes/                    historial y seguimiento
-    │   └── graphql/route.ts        ← ÚNICO ENDPOINT DE RED
-    ├── components/                 ← UI
-    ├── lib/apollo/                 ← ApolloProvider, links, typePolicies
-    ├── graphql/operations.ts       ← todas las operaciones del cliente
-    └── server/                     ← BACKEND
-        ├── schema/                     SDL modular + scalars
-        ├── loaders/                    los 9 DataLoaders
-        ├── query-side/             ← LECTURA (solo SELECT)
-        ├── command-side/           ← ESCRITURA (comandos + invariantes)
-        ├── projections/                projector del outbox
+    ├── app/                        ← App Router (UI + único endpoint de red)
+    │   ├── page.tsx                    portada y catálogo
+    │   ├── medicamentos/[id]/          ficha clínica del medicamento
+    │   ├── carrito/                    carrito y adjunto de fórmula médica
+    │   ├── ordenes/                    historial y seguimiento en tiempo real
+    │   └── graphql/route.ts        ← único endpoint HTTP/SSE
+    ├── components/                 ← componentes de interfaz
+    ├── lib/apollo/                 ← ApolloProvider, links HTTP/SSE y typePolicies
+    ├── graphql/operations.ts       ← operaciones GraphQL tipadas del cliente
+    └── server/                     ← backend GraphQL
+        ├── schema/                     SDL modular y scalars personalizados
+        ├── loaders/                    10 DataLoaders por request
+        ├── query-side/                 lecturas sobre proyecciones (solo SELECT)
+        ├── command-side/               comandos, transacciones e invariantes
+        ├── projections/                projector del outbox transaccional
         └── subscriptions/              LISTEN/NOTIFY → SSE
 ```
 
 ---
 
-## Evolución futura
+## Evolución hacia producción
 
-Lo que haría falta para llevar esto a producción de verdad, y que quedó deliberadamente
-fuera del alcance del taller:
+Siguientes pasos técnicos identificados para escalar el sistema a un entorno clínico real:
 
-- **Autenticación real.** Hoy el `patientId` llega por cabecera. Correspondería un `login`
-  como mutación de GraphQL (nunca un endpoint REST) emitiendo un JWT que el contexto
-  verifique, con políticas RLS por paciente.
-- **Federación.** `catalog` y `ordering` ya son bounded contexts separados; extraerlos a dos
-  subgraphs detrás de un Router es mecánico.
-- **Projector como worker dedicado.** Hoy corre con `waitUntil` tras cada comando. Con
-  volumen real correspondería un consumidor independiente sobre una cola.
-- **Persistencia del soporte de receta.** Hoy se guarda la URL del documento; faltaría
-  subirlo a almacenamiento y verificarlo contra el registro del profesional.
+- **Autenticación y autorización por paciente:** sustituir el encabezado de demostración
+  `x-patient-id` por autenticación GraphQL (JWT verificado en contexto) y políticas RLS por
+  identidad.
+- **Worker dedicado para proyecciones:** desacoplar `drainOutbox()` de `waitUntil` hacia un
+  consumidor independiente sobre cola o cron para absorber picos de escritura.
+- **Almacenamiento y validación documental de recetas:** subir soportes de fórmula médica a
+  object storage privado con URLs firmadas y verificación contra registro médico.
+- **Extracción a subgraphs federados:** separar `catalog` y `ordering` detrás de un Apollo
+  Router cuando los volúmenes de lectura y escritura requieran escalado independiente.

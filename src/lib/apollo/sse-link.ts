@@ -12,8 +12,8 @@ import { Observable } from 'rxjs';
  *
  * Por qué SSE y no WebSocket: la app corre en funciones serverless de Vercel. SSE es
  * HTTP plano — viaja por el MISMO endpoint `/graphql`, sin upgrade de protocolo, sin
- * segundo puerto y sin infraestructura extra. En la pestaña Network de la sustentación
- * se ve una sola URL para absolutamente todo el tráfico de la aplicación.
+ * segundo puerto y sin infraestructura extra. En la pestaña Network se ve una sola URL
+ * para absolutamente todo el tráfico de la aplicación.
  */
 export class GraphQLSSELink extends ApolloLink {
   private readonly client: Client;

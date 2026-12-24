@@ -129,6 +129,7 @@ export const commandResolvers = {
       }
 
       await cartWriteRepository.addItem(input.cartId, input.medicationId, input.quantity);
+      ctx.loaders.cartItemsByCartId.clear(input.cartId);
       scheduleProjection('addMedicationToCart');
       return cartPayload(input.cartId);
     },
@@ -136,10 +137,12 @@ export const commandResolvers = {
     async removeMedicationFromCart(
       _: unknown,
       { input }: { input: { cartId: string; medicationId: string } },
+      ctx: GraphQLContext,
     ) {
       const cart = await cartWriteRepository.findById(input.cartId);
       if (!cart) return { cart: null, errors: [notFound('el carrito', input.cartId)] };
       await cartWriteRepository.removeItem(input.cartId, input.medicationId);
+      ctx.loaders.cartItemsByCartId.clear(input.cartId);
       return cartPayload(input.cartId);
     },
 
@@ -217,8 +220,8 @@ export const commandResolvers = {
   // --------------------------------------------------------------- carrito
 
   Cart: {
-    async items(parent: CartSource) {
-      const rows = await cartWriteRepository.findItems(parent.id);
+    async items(parent: CartSource, _args: unknown, ctx: GraphQLContext) {
+      const rows = await ctx.loaders.cartItemsByCartId.load(parent.id);
       return rows.map((row) => ({
         medicationId: String(row.medication_id),
         quantity: row.quantity,
@@ -227,12 +230,12 @@ export const commandResolvers = {
       }));
     },
 
-    async subtotal(parent: CartSource) {
-      return subtotal(await cartWriteRepository.findItems(parent.id));
+    async subtotal(parent: CartSource, _args: unknown, ctx: GraphQLContext) {
+      return subtotal(await ctx.loaders.cartItemsByCartId.load(parent.id));
     },
 
-    async requiresPrescription(parent: CartSource) {
-      const rows = await cartWriteRepository.findItems(parent.id);
+    async requiresPrescription(parent: CartSource, _args: unknown, ctx: GraphQLContext) {
+      const rows = await ctx.loaders.cartItemsByCartId.load(parent.id);
       return rows.some((row) => row.requires_prescription);
     },
 

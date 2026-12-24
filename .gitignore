@@ -62,5 +62,10 @@ src/server/schema/typeDefs.generated.ts
 # Permisos locales de Claude Code (propios de cada máquina)
 /.claude/settings.local.json
 
-# Guion del video de sustentación (material personal, no se publica)
+# Configuración local de MCP (contiene project_ref específico de entorno)
+.mcp.json
+
+# Material personal y notas de apoyo local (no se publican)
 /docs/evidencias/guion-video.md
+/docs/ENUNCIADO.md
+/docs/PLAN.md

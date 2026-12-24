@@ -19,9 +19,8 @@ import { logger } from '@/server/shared/logger';
  *      pendientes: si una instancia se congeló a mitad de camino, la siguiente lectura
  *      pone la proyección al día.
  *
- * `PROJECTION_DELAY_MS` agrega una demora deliberada (1.2 s por defecto). No es un
- * defecto: es lo que hace VISIBLE en la sustentación el estado `SYNCING` de la UI.
- * En producción se pondría en 0.
+ * `PROJECTION_DELAY_MS` agrega una demora configurable (1.2 s por defecto en demo) para
+ * hacer visible el estado `SYNCING` en la UI. En producción de baja latencia iría en 0.
  */
 
 const PROJECTION_DELAY_MS = Number(process.env.PROJECTION_DELAY_MS ?? 1200);
